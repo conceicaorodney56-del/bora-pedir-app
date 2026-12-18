@@ -1,0 +1,205 @@
+import type { BurgerLayerGroup, BurgerLayerId, BurgerLayerSpec } from "./types";
+
+export const BURGER_LAYER_GROUP_LABELS: Record<BurgerLayerGroup, string> = {
+  paes: "Pães",
+  proteinas: "Carnes e Proteínas",
+  queijos: "Queijos",
+  extras: "Saladas e Crocantes",
+  molhos: "Molhos",
+};
+
+export const BURGER_LAYERS: Record<BurgerLayerId, BurgerLayerSpec> = {
+  pao_brioche_base: {
+    id: "pao_brioche_base",
+    label: "Pão brioche (base)",
+    shortLabel: "Brioche base",
+    group: "paes",
+    height: 0.34,
+    radius: 1.18,
+    swatchColor: "#d99b52",
+  },
+  pao_brioche_topo: {
+    id: "pao_brioche_topo",
+    label: "Pão brioche com gergelim (topo)",
+    shortLabel: "Brioche topo",
+    group: "paes",
+    height: 0.62,
+    radius: 1.2,
+    swatchColor: "#cf8334",
+  },
+  pao_australiano_base: {
+    id: "pao_australiano_base",
+    label: "Pão australiano (base)",
+    shortLabel: "Australiano base",
+    group: "paes",
+    height: 0.34,
+    radius: 1.18,
+    swatchColor: "#5e3824",
+  },
+  pao_australiano_topo: {
+    id: "pao_australiano_topo",
+    label: "Pão australiano (topo)",
+    shortLabel: "Australiano topo",
+    group: "paes",
+    height: 0.62,
+    radius: 1.2,
+    swatchColor: "#4c2b1a",
+  },
+  carne_180g: {
+    id: "carne_180g",
+    label: "Blend bovino 180g na brasa",
+    shortLabel: "Blend 180g",
+    group: "proteinas",
+    height: 0.36,
+    radius: 1.16,
+    swatchColor: "#5a2a1c",
+  },
+  smash: {
+    id: "smash",
+    label: "Disco smash crocante",
+    shortLabel: "Smash 90g",
+    group: "proteinas",
+    height: 0.2,
+    radius: 1.24,
+    swatchColor: "#4e2317",
+  },
+  frango_crispy: {
+    id: "frango_crispy",
+    label: "Frango crispy empanado",
+    shortLabel: "Frango crispy",
+    group: "proteinas",
+    height: 0.3,
+    radius: 1.15,
+    swatchColor: "#c87d2e",
+  },
+  cheddar: {
+    id: "cheddar",
+    label: "Queijo cheddar derretido",
+    shortLabel: "Cheddar",
+    group: "queijos",
+    height: 0.09,
+    radius: 1.24,
+    swatchColor: "#f5a623",
+  },
+  queijo_prato: {
+    id: "queijo_prato",
+    label: "Queijo prato derretido",
+    shortLabel: "Queijo prato",
+    group: "queijos",
+    height: 0.09,
+    radius: 1.22,
+    swatchColor: "#f6cf6b",
+  },
+  bacon: {
+    id: "bacon",
+    label: "Bacon defumado crocante",
+    shortLabel: "Bacon",
+    group: "extras",
+    height: 0.12,
+    radius: 1.15,
+    swatchColor: "#8f2c22",
+  },
+  alface: {
+    id: "alface",
+    label: "Alface americana crespa",
+    shortLabel: "Alface",
+    group: "extras",
+    height: 0.14,
+    radius: 1.26,
+    swatchColor: "#54a23c",
+  },
+  tomate: {
+    id: "tomate",
+    label: "Tomate caqui fresco",
+    shortLabel: "Tomate",
+    group: "extras",
+    height: 0.13,
+    radius: 1.06,
+    swatchColor: "#d63b2a",
+  },
+  cebola_roxa: {
+    id: "cebola_roxa",
+    label: "Anéis de cebola roxa",
+    shortLabel: "Cebola roxa",
+    group: "extras",
+    height: 0.12,
+    radius: 1.02,
+    swatchColor: "#8e3a6b",
+  },
+  cebola_caramelizada: {
+    id: "cebola_caramelizada",
+    label: "Cebola caramelizada",
+    shortLabel: "Cebola caram.",
+    group: "extras",
+    height: 0.15,
+    radius: 1.06,
+    swatchColor: "#7c4218",
+  },
+  picles: {
+    id: "picles",
+    label: "Picles artesanal",
+    shortLabel: "Picles",
+    group: "extras",
+    height: 0.1,
+    radius: 1.0,
+    swatchColor: "#4f7a2d",
+  },
+  ovo: {
+    id: "ovo",
+    label: "Ovo na chapa",
+    shortLabel: "Ovo",
+    group: "extras",
+    height: 0.18,
+    radius: 1.08,
+    swatchColor: "#f7ecd2",
+  },
+  onion_rings: {
+    id: "onion_rings",
+    label: "Onion rings crocantes",
+    shortLabel: "Onion rings",
+    group: "extras",
+    height: 0.22,
+    radius: 1.12,
+    swatchColor: "#c98532",
+  },
+  molho_casa: {
+    id: "molho_casa",
+    label: "Molho especial da casa",
+    shortLabel: "Molho casa",
+    group: "molhos",
+    height: 0.08,
+    radius: 1.05,
+    swatchColor: "#e68a4d",
+  },
+  barbecue: {
+    id: "barbecue",
+    label: "Molho barbecue defumado",
+    shortLabel: "Barbecue",
+    group: "molhos",
+    height: 0.08,
+    radius: 1.05,
+    swatchColor: "#5c1f14",
+  },
+};
+
+export const BURGER_LAYER_LIST: BurgerLayerSpec[] = Object.values(BURGER_LAYERS);
+
+export const DEFAULT_BURGER_LAYERS: BurgerLayerId[] = [
+  "pao_brioche_base",
+  "molho_casa",
+  "alface",
+  "tomate",
+  "carne_180g",
+  "cheddar",
+  "bacon",
+  "pao_brioche_topo",
+];
+
+export function isBurgerLayerId(value: unknown): value is BurgerLayerId {
+  return typeof value === "string" && value in BURGER_LAYERS;
+}
+
+export function normalizeBurgerLayers(raw: unknown): BurgerLayerId[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isBurgerLayerId);
+}
