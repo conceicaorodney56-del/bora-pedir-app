@@ -3,16 +3,19 @@
 /.pnp
 .pnp.*
 
-# Build e caches do Next.js / TypeScript
+# Build e caches do Next.js / TypeScript / Cloudflare
 /.next/
+/.open-next/
+/.wrangler/
 /out/
 /build/
 *.tsbuildinfo
 next-env.d.ts
 
-# Variáveis de ambiente e segredos (NUNCA versionar .env.local)
+# Variáveis de ambiente e segredos (NUNCA versionar .env.local ou .dev.vars)
 .env
 .env.*
+.dev.vars
 !.env.example
 
 # Logs e testes
