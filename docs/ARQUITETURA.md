@@ -1,8 +1,8 @@
-# ARQUITETURA — Bora Pedir
+# ARQUITETURA — Bora Pedir (100% Cloudflare)
 
 ## 1. Visão em Camadas
 
-O **Bora Pedir** adota arquitetura orientada a features sobre **Next.js App Router** e **Supabase**, mantendo rotas finas em `src/app/` e isolando domínio, serviços, validações e UI em `src/features/`.
+O **Bora Pedir** roda inteiramente na **Cloudflare**, sem serviços externos de banco ou autenticação:
 
 ```text
 Navegador (Client Components)
@@ -11,45 +11,23 @@ Navegador (Client Components)
   └── Painel Admin (/admin/*)         -> painel-admin
                 │
                 ▼
-Next.js Server Layer (Middleware + Server Components + Server Actions)
-  ├── src/middleware.ts               -> Refresh de sessão + bloqueio anônimo em /painel e /admin
-  ├── src/lib/auth/guards.ts          -> requireAuth(), requireOwner(), requireSuperAdmin() (via auth.getUser())
-  ├── src/lib/supabase/server.ts      -> Cliente SSR (@supabase/ssr + cookies HTTP-only, sujeito a RLS)
-  └── src/lib/supabase/admin.ts       -> Cliente service_role (import "server-only"), exclusivo do Admin
+Cloudflare Workers + Next.js App Router (@opennextjs/cloudflare)
+  ├── src/middleware.ts               -> Proteção inicial por cookie HttpOnly bp_session
+  ├── src/lib/auth/crypto.ts          -> Hash PBKDF2-SHA256 + SHA-256 via Web Crypto API
+  ├── src/lib/auth/guards.ts          -> requireAuth(), requireOwner(), requireSuperAdmin()
+  ├── src/lib/db/bootstrap.ts         -> Auto-criação idempotente de tabelas + seed brasa-blend
+  ├── src/app/api/upload/route.ts     -> Upload autenticado (owner) para R2 ({tenant_id}/*)
+  └── src/app/api/uploads/[...key]/   -> Entrega otimizada com cache imutável direto do R2
                 │
                 ▼
-Supabase (PostgreSQL + Auth + Storage)
-  ├── Tabelas com RLS: plans, tenants, profiles, categories, menu_items, whatsapp_orders
-  ├── Funções auxiliares: get_my_role(), get_my_tenant_id()
-  ├── Triggers: enforce_tenant_max_items(), prevent_owner_sensitive_tenant_update()
-  └── Bucket: menu-assets (leitura pública, escrita restrita a {tenant_id}/*)
+Cloudflare Storage
+  ├── Cloudflare D1 (binding DB)      -> plans, tenants, users, sessions, categories, menu_items, whatsapp_orders
+  └── Cloudflare R2 (binding UPLOADS) -> Fotos de itens e logos das lojas
 ```
 
----
-
-## 2. Isolamento Multitenant e Segurança (Defense in Depth)
-
-1. **Middleware (`src/middleware.ts`)**: atualiza cookies de sessão e impede acesso sem sessão a `/painel/*` e `/admin/*`.
-2. **Guards de servidor (`src/lib/auth/guards.ts`)**:
-   - Validam o usuário sempre com `supabase.auth.getUser()` (nunca `getSession()` no servidor).
-   - Consultam `public.profiles` para confirmar `role` (`owner` vs. `super_admin`) e `tenant_id`.
-   - São invocados nos layouts (`/painel/layout.tsx`, `/admin/layout.tsx`), nas páginas e no início de **toda** Server Action.
-3. **Validação de entrada (`Zod`)**: toda Server Action e formulário valida payload com schemas Zod dedicados e retorna erros claros em português.
-4. **Isolamento de chave `service_role`**:
-   - `SUPABASE_SERVICE_ROLE_KEY` existe apenas em `src/lib/supabase/admin.ts` com `import "server-only"`.
-   - O único ponto de chamada é `createTenantWithOwnerAction` em `src/features/painel-admin/services/tenants-actions.ts`, sempre **após** `await requireSuperAdmin()`.
-   - Caso a criação da loja ou do perfil falhe após criar o usuário no Auth, a ação executa rollback automático (`deleteUser` / `delete`).
-5. **RLS e Triggers no Banco (`supabase/migrations/0001_schema.sql`)**:
-   - Lojistas (`owner`) só enxergam e alteram registros onde `tenant_id = get_my_tenant_id()`.
-   - Trigger `prevent_owner_sensitive_tenant_update` impede que o `owner` altere `plan_id`, `status` ou `slug` da própria loja.
-   - Trigger `enforce_tenant_max_items` reforça o limite `plans.max_items` diretamente no PostgreSQL.
-
----
-
-## 3. Fluxo de Moeda e Visualizador 3D
-
-- **Moeda**: todos os valores (`price_cents`, `delivery_fee_cents`, `min_order_cents`, `total_cents`) são persistidos como inteiros em centavos e convertidos para `R$` somente na interface via `src/lib/currency.ts`.
-- **Motor 3D (`src/features/visualizador-3d/`)**:
-  - Usa Three.js diretamente para manter bundle enxuto e controle explícito de `dispose()` de geometrias, materiais e texturas.
-  - No cardápio público, o destaque 3D pausa automaticamente quando o modal de detalhes abre, evitando múltiplas instâncias WebGL ativas em celulares.
-  - Respeita `prefers-reduced-motion` e envolve o canvas em `ViewerErrorBoundary` + `BurgerFallback2D`.
+## 2. Segurança e Isolamento Multitenant
+- **Senhas**: PBKDF2-SHA256 com 100.000 iterações, salt aleatório de 16 bytes e comparação em tempo constante (`src/lib/auth/crypto.ts`).
+- **Sessões**: token aleatório de 32 bytes em cookie `HttpOnly`, `SameSite=Lax`, `Secure` (produção); apenas o hash SHA-256 é armazenado na tabela `sessions`.
+- **Primeiro acesso (`super_admin`)**: `/entrar` exibe a criação do primeiro `super_admin` somente quando `COUNT(*) = 0` para `role = 'super_admin'` no banco D1; após a criação, a ação recusa qualquer nova chamada.
+- **Isolamento multitenant**: todas as consultas e mutações do lojista passam por `requireOwner()`, usam queries SQL parametrizadas com `tenant_id = tenant.id` e validam entradas com **Zod**.
+- **Limite `plans.max_items`**: garantido na UI, na Server Action (`createMenuItemAction`) e em trigger SQLite `BEFORE INSERT` (`trg_menu_items_max_limit`) no D1.

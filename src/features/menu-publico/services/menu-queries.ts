@@ -1,27 +1,17 @@
 import "server-only";
 
 import { normalizeBurgerLayers } from "@/features/visualizador-3d";
-import { hasPublicSupabaseEnv } from "@/lib/env";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import type { OpeningHoursMap, WeekdayKey } from "@/types/domain";
+import { getReadyD1Database } from "@/lib/db";
+import {
+  mapCategoryRow,
+  mapMenuItemRow,
+  mapTenantRow,
+  toBool,
+  type D1CategoryRow,
+  type D1MenuItemRow,
+  type D1TenantRow,
+} from "@/lib/db/helpers";
 import type { PublicMenuItem, PublicMenuResult } from "../types";
-
-const WEEKDAY_KEYS: WeekdayKey[] = ["seg", "ter", "qua", "qui", "sex", "sab", "dom"];
-
-function parseOpeningHours(raw: unknown): OpeningHoursMap {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return {};
-  }
-  const source = raw as Record<string, unknown>;
-  const result: OpeningHoursMap = {};
-  for (const key of WEEKDAY_KEYS) {
-    const val = source[key];
-    if (typeof val === "string" && val.trim().length > 0) {
-      result[key] = val.trim();
-    }
-  }
-  return result;
-}
 
 export async function getPublicMenuBySlug(rawSlug: string): Promise<PublicMenuResult> {
   const slug = rawSlug.trim().toLowerCase();
@@ -29,77 +19,63 @@ export async function getPublicMenuBySlug(rawSlug: string): Promise<PublicMenuRe
     return { status: "not_found" };
   }
 
-  if (!hasPublicSupabaseEnv()) {
-    return {
-      status: "unconfigured",
-      message:
-        "Configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY em .env.local e execute 0001_schema.sql + 0001_brasa_blend.sql para carregar o cardápio real.",
-    };
-  }
-
   try {
-    const supabase = await createServerSupabaseClient();
-
-    const { data: tenant, error: tenantError } = await supabase
-      .from("tenants")
-      .select("*")
-      .eq("slug", slug)
-      .in("status", ["active", "trial"])
-      .maybeSingle();
-
-    if (tenantError) {
+    const db = await getReadyD1Database();
+    if (!db) {
       return {
-        status: "error",
-        message: `Erro ao consultar a hamburgueria: ${tenantError.message}`,
+        status: "unconfigured",
+        message:
+          "Vincule um banco Cloudflare D1 com o nome de variável DB nas configurações do Worker (Settings → Bindings → Add → D1 Database) para carregar o cardápio.",
       };
     }
 
-    if (!tenant) {
+    const tenantRow = await db
+      .prepare(
+        "SELECT * FROM tenants WHERE slug = ? AND status IN ('active', 'trial') LIMIT 1",
+      )
+      .bind(slug)
+      .first<D1TenantRow>();
+
+    if (!tenantRow) {
       return { status: "not_found" };
     }
 
-    const [planResponse, categoriesResponse, itemsResponse] = await Promise.all([
-      supabase
-        .from("plans")
-        .select("has_3d_viewer")
-        .eq("id", tenant.plan_id)
-        .maybeSingle(),
-      supabase
-        .from("categories")
-        .select("*")
-        .eq("tenant_id", tenant.id)
-        .eq("is_active", true)
-        .order("sort_order", { ascending: true }),
-      supabase
-        .from("menu_items")
-        .select("*")
-        .eq("tenant_id", tenant.id)
-        .eq("is_available", true)
-        .order("sort_order", { ascending: true }),
+    const [planRow, categoriesRes, itemsRes] = await Promise.all([
+      db
+        .prepare("SELECT has_3d_viewer FROM plans WHERE id = ? LIMIT 1")
+        .bind(tenantRow.plan_id)
+        .first<{ has_3d_viewer: number }>(),
+      db
+        .prepare(
+          "SELECT * FROM categories WHERE tenant_id = ? AND is_active = 1 ORDER BY sort_order ASC",
+        )
+        .bind(tenantRow.id)
+        .all<D1CategoryRow>(),
+      db
+        .prepare(
+          "SELECT * FROM menu_items WHERE tenant_id = ? AND is_available = 1 ORDER BY sort_order ASC",
+        )
+        .bind(tenantRow.id)
+        .all<D1MenuItemRow>(),
     ]);
 
-    if (categoriesResponse.error || itemsResponse.error) {
+    const tenant = mapTenantRow(tenantRow);
+    const categories = (categoriesRes.results ?? []).map(mapCategoryRow);
+    const items: PublicMenuItem[] = (itemsRes.results ?? []).map((row) => {
+      const mapped = mapMenuItemRow(row);
       return {
-        status: "error",
-        message:
-          categoriesResponse.error?.message ??
-          itemsResponse.error?.message ??
-          "Não foi possível carregar os itens do cardápio.",
+        ...mapped,
+        layers_3d: normalizeBurgerLayers(mapped.layers_3d),
       };
-    }
-
-    const items: PublicMenuItem[] = (itemsResponse.data ?? []).map((item) => ({
-      ...item,
-      layers_3d: normalizeBurgerLayers(item.layers_3d),
-    }));
+    });
 
     return {
       status: "ok",
       data: {
         tenant,
-        openingHours: parseOpeningHours(tenant.opening_hours),
-        has3DViewer: planResponse.data?.has_3d_viewer ?? true,
-        categories: categoriesResponse.data ?? [],
+        openingHours: tenant.opening_hours,
+        has3DViewer: planRow ? toBool(planRow.has_3d_viewer) : true,
+        categories,
         items,
       },
     };

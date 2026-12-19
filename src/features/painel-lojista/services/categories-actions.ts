@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { requireOwner } from "@/lib/auth/guards";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getReadyD1Database } from "@/lib/db";
+import { boolToInt, newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
 import { categorySchema } from "../schemas";
@@ -32,28 +33,33 @@ export async function createCategoryAction(
     return { ok: false, error: message, fieldErrors };
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { data, error } = await supabase
-    .from("categories")
-    .insert({
-      tenant_id: tenant.id,
-      name: parsed.data.name,
-      description: parsed.data.description,
-      sort_order: parsed.data.sortOrder,
-      is_active: parsed.data.isActive,
-    })
-    .select("id")
-    .single();
-
-  if (error || !data) {
-    return {
-      ok: false,
-      error: error?.message ?? "Não foi possível criar a categoria.",
-    };
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
   }
 
+  const id = newId();
+  const now = nowIso();
+
+  await db
+    .prepare(
+      `INSERT INTO categories (id, tenant_id, name, description, sort_order, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      id,
+      tenant.id,
+      parsed.data.name,
+      parsed.data.description,
+      parsed.data.sortOrder,
+      boolToInt(parsed.data.isActive),
+      now,
+      now,
+    )
+    .run();
+
   revalidateCategoryPaths(tenant.slug);
-  return { ok: true, data: { id: data.id }, message: "Categoria criada." };
+  return { ok: true, data: { id }, message: "Categoria criada." };
 }
 
 export async function updateCategoryAction(
@@ -68,21 +74,27 @@ export async function updateCategoryAction(
     return { ok: false, error: message, fieldErrors };
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { error } = await supabase
-    .from("categories")
-    .update({
-      name: parsed.data.name,
-      description: parsed.data.description,
-      sort_order: parsed.data.sortOrder,
-      is_active: parsed.data.isActive,
-    })
-    .eq("id", categoryId)
-    .eq("tenant_id", tenant.id);
-
-  if (error) {
-    return { ok: false, error: `Erro ao atualizar categoria: ${error.message}` };
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
   }
+
+  await db
+    .prepare(
+      `UPDATE categories
+       SET name = ?, description = ?, sort_order = ?, is_active = ?, updated_at = ?
+       WHERE id = ? AND tenant_id = ?`,
+    )
+    .bind(
+      parsed.data.name,
+      parsed.data.description,
+      parsed.data.sortOrder,
+      boolToInt(parsed.data.isActive),
+      nowIso(),
+      categoryId,
+      tenant.id,
+    )
+    .run();
 
   revalidateCategoryPaths(tenant.slug);
   return { ok: true, data: undefined, message: "Categoria atualizada." };
@@ -92,17 +104,15 @@ export async function deleteCategoryAction(
   categoryId: string,
 ): Promise<ActionResult> {
   const { tenant } = await requireOwner();
-  const supabase = await createServerSupabaseClient();
-
-  const { error } = await supabase
-    .from("categories")
-    .delete()
-    .eq("id", categoryId)
-    .eq("tenant_id", tenant.id);
-
-  if (error) {
-    return { ok: false, error: `Erro ao excluir categoria: ${error.message}` };
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
   }
+
+  await db
+    .prepare("DELETE FROM categories WHERE id = ? AND tenant_id = ?")
+    .bind(categoryId, tenant.id)
+    .run();
 
   revalidateCategoryPaths(tenant.slug);
   return { ok: true, data: undefined, message: "Categoria excluída." };

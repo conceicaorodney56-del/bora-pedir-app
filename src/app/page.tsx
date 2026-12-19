@@ -39,9 +39,9 @@ const AREAS = [
   },
   {
     icon: ShieldCheck,
-    title: "Operação Multitenant Segura",
+    title: "Operação Multitenant na Cloudflare",
     description:
-      "Isolamento completo por loja no Supabase com RLS, limites por plano e gestão centralizada de lojas e assinaturas.",
+      "Tudo rodando na Cloudflare com banco D1, fotos em R2, isolamento por loja, limites por plano e painel administrativo central.",
   },
 ];
 
@@ -155,7 +155,7 @@ export default async function HomePage() {
                   <code className="rounded bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 text-xs text-[var(--text-primary)]">
                     plans
                   </code>{" "}
-                  no Supabase.
+                  no Cloudflare D1.
                 </p>
               </div>
 
@@ -170,9 +170,9 @@ export default async function HomePage() {
               >
                 <Database className="h-3.5 w-3.5" aria-hidden="true" />
                 {plansResult.status === "ok"
-                  ? `${plansResult.plans.length} plano(s) conectado(s)`
+                  ? `${plansResult.plans.length} plano(s) no D1`
                   : plansResult.status === "unconfigured"
-                    ? "Aguardando .env.local"
+                    ? "Aguardando binding D1"
                     : "Erro de conexão"}
               </Badge>
             </div>
@@ -183,25 +183,25 @@ export default async function HomePage() {
                   icon={<AlertTriangle className="h-6 w-6" aria-hidden="true" />}
                   title={
                     plansResult.status === "unconfigured"
-                      ? "Conecte seu projeto Supabase"
+                      ? "Vincule o banco Cloudflare D1"
                       : "Não foi possível carregar os planos"
                   }
                   description={plansResult.message}
                   action={
                     <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-left text-xs text-[var(--text-secondary)]">
                       <p className="font-semibold text-[var(--text-primary)]">
-                        Passos rápidos:
+                        Passos rápidos no painel da Cloudflare:
                       </p>
                       <ol className="mt-1.5 list-decimal space-y-1 pl-4">
                         <li>
-                          Copie <code>.env.example</code> para <code>.env.local</code> e
-                          preencha as chaves do Supabase.
+                          Em <strong>Storage &amp; Databases → D1</strong>, crie um banco (ex.: <code>bora-pedir-db</code>).
                         </li>
                         <li>
-                          Execute <code>supabase/migrations/0001_schema.sql</code> e{" "}
-                          <code>supabase/seed/0001_brasa_blend.sql</code> no SQL Editor.
+                          No seu Worker, abra <strong>Settings → Bindings → Add → D1 Database</strong> com nome de variável <code>DB</code>.
                         </li>
-                        <li>Recarregue esta página.</li>
+                        <li>
+                          (Opcional para fotos) Vincule um bucket R2 com nome de variável <code>UPLOADS</code>.
+                        </li>
                       </ol>
                     </div>
                   }
@@ -210,7 +210,7 @@ export default async function HomePage() {
                 <EmptyState
                   icon={<Database className="h-6 w-6" aria-hidden="true" />}
                   title="Nenhum plano ativo cadastrado"
-                  description="A conexão com o Supabase funcionou, mas a tabela plans ainda está vazia. Execute supabase/seed/0001_brasa_blend.sql para inserir os planos iniciais."
+                  description="A conexão com o Cloudflare D1 funcionou, mas ainda não há planos ativos."
                 />
               ) : (
                 <div className="grid gap-5 md:grid-cols-3">

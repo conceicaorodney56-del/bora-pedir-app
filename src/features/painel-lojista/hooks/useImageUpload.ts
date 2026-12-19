@@ -1,12 +1,11 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB
 
-export function useImageUpload(tenantId: string, folder: "items" | "logos") {
+export function useImageUpload(_tenantId: string, folder: "items" | "logos") {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,29 +25,28 @@ export function useImageUpload(tenantId: string, folder: "items" | "logos") {
 
       setUploading(true);
       try {
-        const supabase = createBrowserSupabaseClient();
-        const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
-        const filePath = `${tenantId}/${folder}/${Date.now()}-${Math.random()
-          .toString(36)
-          .slice(2, 8)}.${ext}`;
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("folder", folder);
 
-        const { error: uploadError } = await supabase.storage
-          .from("menu-assets")
-          .upload(filePath, file, {
-            cacheControl: "3600",
-            upsert: false,
-          });
+        const response = await fetch("/api/upload", {
+          method: "POST",
+          body: formData,
+        });
 
-        if (uploadError) {
-          setError(`Não foi possível enviar a imagem: ${uploadError.message}`);
+        const payload = (await response.json()) as {
+          url?: string;
+          error?: string;
+        };
+
+        if (!response.ok || !payload.url) {
+          setError(
+            payload.error ?? "Não foi possível enviar a imagem para o R2.",
+          );
           return null;
         }
 
-        const { data } = supabase.storage
-          .from("menu-assets")
-          .getPublicUrl(filePath);
-
-        return data.publicUrl;
+        return payload.url;
       } catch (err) {
         setError(
           err instanceof Error
@@ -60,7 +58,7 @@ export function useImageUpload(tenantId: string, folder: "items" | "logos") {
         setUploading(false);
       }
     },
-    [folder, tenantId],
+    [folder],
   );
 
   return { uploadFile, uploading, error, clearError: () => setError(null) };

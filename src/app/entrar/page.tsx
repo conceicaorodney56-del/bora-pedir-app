@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Flame, Lock } from "lucide-react";
+import { Database, Flame, Lock, ShieldCheck } from "lucide-react";
+import { FirstAdminSetupForm } from "@/components/auth/FirstAdminSetupForm";
 import { LoginForm } from "@/components/auth/LoginForm";
 import {
   Badge,
@@ -10,13 +11,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui";
-import { getCurrentAuthContext } from "@/lib/auth/guards";
+import { getCurrentAuthContext, hasAnySuperAdmin } from "@/lib/auth/guards";
 
 export const dynamic = "force-dynamic";
 
 const ERROR_MESSAGES: Record<string, string> = {
-  "supabase-nao-configurado":
-    "Configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY em .env.local para autenticar.",
+  "d1-nao-configurado":
+    "Vincule um banco Cloudflare D1 com o nome de variável DB nas configurações do Worker.",
   "sem-loja":
     "Sua conta ainda não está vinculada a nenhuma hamburgueria. Fale com o administrador.",
   "loja-nao-encontrada":
@@ -35,7 +36,10 @@ export default async function EntrarPage({ searchParams }: EntrarPageProps) {
     redirect(auth.profile.role === "super_admin" ? "/admin" : "/painel");
   }
 
-  const params = await searchParams;
+  const [{ dbConfigured, hasSuperAdmin }, params] = await Promise.all([
+    hasAnySuperAdmin(),
+    searchParams,
+  ]);
   const initialError = params.erro ? ERROR_MESSAGES[params.erro] : undefined;
 
   return (
@@ -53,32 +57,91 @@ export default async function EntrarPage({ searchParams }: EntrarPageProps) {
       </Link>
 
       <Card>
-        <CardHeader>
-          <div className="mb-1">
-            <Badge tone="accent">
-              <Lock className="h-3 w-3" aria-hidden="true" />
-              Acesso do Lojista e Admin
-            </Badge>
-          </div>
-          <CardTitle className="text-2xl">Entrar na plataforma</CardTitle>
-          <CardDescription>
-            Use o e-mail e senha cadastrados para gerenciar seu cardápio 3D ou
-            acessar a operação administrativa.
-          </CardDescription>
-        </CardHeader>
+        {!dbConfigured ? (
+          <>
+            <CardHeader>
+              <Badge tone="warning" className="w-fit">
+                <Database className="h-3 w-3" aria-hidden="true" />
+                Falta vincular D1
+              </Badge>
+              <CardTitle className="mt-1 text-2xl">
+                Vincule o banco Cloudflare D1
+              </CardTitle>
+              <CardDescription>
+                No painel da Cloudflare, abra seu Worker →{" "}
+                <strong>Settings → Bindings → Add → D1 Database</strong> e crie
+                o vínculo com o nome exato <code>DB</code>. As tabelas e a loja{" "}
+                <code>brasa-blend</code> são criadas automaticamente no primeiro
+                acesso.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Link
+                href="/"
+                className="inline-flex h-11 w-full items-center justify-center rounded-[var(--radius-md)] border border-[var(--border-default)] text-sm font-semibold text-[var(--text-primary)]"
+              >
+                Voltar para a página inicial
+              </Link>
+            </CardContent>
+          </>
+        ) : !hasSuperAdmin ? (
+          <>
+            <CardHeader>
+              <Badge tone="accent" className="w-fit">
+                <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                Primeiro acesso
+              </Badge>
+              <CardTitle className="mt-1 text-2xl">
+                Criar conta Super Admin
+              </CardTitle>
+              <CardDescription>
+                Nenhuma conta administradora existe ainda neste banco D1. Crie
+                seu acesso principal abaixo — depois disso esta tela volta para
+                o login normal.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <FirstAdminSetupForm />
+              <div className="border-t border-[var(--border-subtle)] pt-4 text-center">
+                <Link
+                  href="/"
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  Voltar para a página inicial
+                </Link>
+              </div>
+            </CardContent>
+          </>
+        ) : (
+          <>
+            <CardHeader>
+              <Badge tone="accent" className="w-fit">
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                Acesso do Lojista e Admin
+              </Badge>
+              <CardTitle className="mt-1 text-2xl">
+                Entrar na plataforma
+              </CardTitle>
+              <CardDescription>
+                Use o e-mail e senha cadastrados para gerenciar seu cardápio 3D
+                ou acessar o painel administrativo.
+              </CardDescription>
+            </CardHeader>
 
-        <CardContent className="space-y-5">
-          <LoginForm nextPath={params.next} initialError={initialError} />
+            <CardContent className="space-y-5">
+              <LoginForm nextPath={params.next} initialError={initialError} />
 
-          <div className="border-t border-[var(--border-subtle)] pt-4 text-center">
-            <Link
-              href="/"
-              className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              Voltar para a página inicial
-            </Link>
-          </div>
-        </CardContent>
+              <div className="border-t border-[var(--border-subtle)] pt-4 text-center">
+                <Link
+                  href="/"
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  Voltar para a página inicial
+                </Link>
+              </div>
+            </CardContent>
+          </>
+        )}
       </Card>
     </main>
   );

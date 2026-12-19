@@ -1,9 +1,19 @@
 import "server-only";
 
 import { redirect } from "next/navigation";
-import { hasPublicSupabaseEnv } from "@/lib/env";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getReadyD1Database } from "@/lib/db";
+import {
+  mapPlanRow,
+  mapProfileRow,
+  mapTenantRow,
+  nowIso,
+  type D1PlanRow,
+  type D1TenantRow,
+  type D1UserRow,
+} from "@/lib/db/helpers";
 import type { Plan, Profile, Tenant } from "@/types/domain";
+import { hashSessionToken } from "./crypto";
+import { getSessionCookie } from "./session";
 
 export interface AuthContext {
   userId: string;
@@ -16,34 +26,52 @@ export interface OwnerAuthContext extends AuthContext {
   plan: Plan;
 }
 
-export async function getCurrentAuthContext(): Promise<AuthContext | null> {
-  if (!hasPublicSupabaseEnv()) {
-    return null;
+export async function hasAnySuperAdmin(): Promise<{
+  dbConfigured: boolean;
+  hasSuperAdmin: boolean;
+}> {
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { dbConfigured: false, hasSuperAdmin: false };
   }
 
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
-
-  if (userError || !user) {
-    return null;
-  }
-
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (profileError || !profile) {
-    return null;
-  }
+  const row = await db
+    .prepare("SELECT COUNT(*) as total FROM users WHERE role = 'super_admin'")
+    .first<{ total: number }>();
 
   return {
-    userId: user.id,
-    email: user.email ?? profile.email,
+    dbConfigured: true,
+    hasSuperAdmin: (row?.total ?? 0) > 0,
+  };
+}
+
+export async function getCurrentAuthContext(): Promise<AuthContext | null> {
+  const token = await getSessionCookie();
+  if (!token) return null;
+
+  const db = await getReadyD1Database();
+  if (!db) return null;
+
+  const tokenHash = await hashSessionToken(token);
+  const now = nowIso();
+
+  const row = await db
+    .prepare(
+      `SELECT u.id, u.email, u.full_name, u.role, u.tenant_id, u.created_at, u.updated_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ?
+       LIMIT 1`,
+    )
+    .bind(tokenHash, now)
+    .first<Omit<D1UserRow, "password_hash">>();
+
+  if (!row) return null;
+
+  const profile = mapProfileRow(row);
+  return {
+    userId: profile.id,
+    email: profile.email,
     profile,
   };
 }
@@ -75,30 +103,32 @@ export async function requireOwner(): Promise<OwnerAuthContext> {
     redirect("/entrar?erro=sem-loja");
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { data: tenant, error: tenantError } = await supabase
-    .from("tenants")
-    .select("*")
-    .eq("id", context.profile.tenant_id)
-    .maybeSingle();
+  const db = await getReadyD1Database();
+  if (!db) {
+    redirect("/entrar?erro=d1-nao-configurado");
+  }
 
-  if (tenantError || !tenant) {
+  const tenantRow = await db
+    .prepare("SELECT * FROM tenants WHERE id = ? LIMIT 1")
+    .bind(context.profile.tenant_id)
+    .first<D1TenantRow>();
+
+  if (!tenantRow) {
     redirect("/entrar?erro=loja-nao-encontrada");
   }
 
-  const { data: plan, error: planError } = await supabase
-    .from("plans")
-    .select("*")
-    .eq("id", tenant.plan_id)
-    .maybeSingle();
+  const planRow = await db
+    .prepare("SELECT * FROM plans WHERE id = ? LIMIT 1")
+    .bind(tenantRow.plan_id)
+    .first<D1PlanRow>();
 
-  if (planError || !plan) {
+  if (!planRow) {
     redirect("/entrar?erro=plano-nao-encontrado");
   }
 
   return {
     ...context,
-    tenant,
-    plan,
+    tenant: mapTenantRow(tenantRow),
+    plan: mapPlanRow(planRow),
   };
 }

@@ -1,7 +1,7 @@
 "use server";
 
-import { hasPublicSupabaseEnv } from "@/lib/env";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getReadyD1Database } from "@/lib/db";
+import { newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
 import { recordOrderSchema } from "../schemas";
@@ -22,31 +22,40 @@ export async function recordWhatsappOrderAction(
     return { ok: false, error: message, fieldErrors };
   }
 
-  if (!hasPublicSupabaseEnv()) {
-    return { ok: false, error: "Supabase não configurado." };
-  }
-
   try {
-    const supabase = await createServerSupabaseClient();
-    const { data, error } = await supabase
-      .from("whatsapp_orders")
-      .insert({
-        tenant_id: parsed.data.tenantId,
-        total_cents: parsed.data.totalCents,
-        items_count: parsed.data.itemsCount,
-        delivery_type: parsed.data.deliveryType,
-      })
-      .select("id")
-      .single();
-
-    if (error || !data) {
-      return {
-        ok: false,
-        error: error?.message ?? "Não foi possível registrar o pedido.",
-      };
+    const db = await getReadyD1Database();
+    if (!db) {
+      return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
     }
 
-    return { ok: true, data: { id: data.id } };
+    const activeTenant = await db
+      .prepare(
+        "SELECT id FROM tenants WHERE id = ? AND status IN ('active', 'trial') LIMIT 1",
+      )
+      .bind(parsed.data.tenantId)
+      .first<{ id: string }>();
+
+    if (!activeTenant) {
+      return { ok: false, error: "Loja inativa ou não encontrada." };
+    }
+
+    const id = newId();
+    await db
+      .prepare(
+        `INSERT INTO whatsapp_orders (id, tenant_id, total_cents, items_count, delivery_type, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        parsed.data.tenantId,
+        parsed.data.totalCents,
+        parsed.data.itemsCount,
+        parsed.data.deliveryType,
+        nowIso(),
+      )
+      .run();
+
+    return { ok: true, data: { id } };
   } catch {
     return { ok: false, error: "Erro ao registrar métrica do pedido." };
   }

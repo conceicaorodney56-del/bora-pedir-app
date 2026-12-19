@@ -14,4 +14,7 @@
       "service": "bora-pedir-app"
     }
   ]
+  // Bindings configurados direto no painel da Cloudflare (Settings -> Bindings):
+  // 1) D1 Database  -> Variable name: DB
+  // 2) R2 Bucket    -> Variable name: UPLOADS (opcional, para fotos de itens e logos)
 }

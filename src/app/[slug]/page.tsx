@@ -47,7 +47,7 @@ export default async function StoreMenuPage({ params }: StoreMenuPageProps) {
           icon={<AlertTriangle className="h-6 w-6" aria-hidden="true" />}
           title={
             result.status === "unconfigured"
-              ? "Supabase ainda não configurado"
+              ? "Banco Cloudflare D1 ainda não vinculado"
               : "Não foi possível abrir o cardápio"
           }
           description={result.message}

@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import type { BurgerLayerId } from "@/features/visualizador-3d";
 import { requireOwner } from "@/lib/auth/guards";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getReadyD1Database } from "@/lib/db";
+import { boolToInt, newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
 import { itemLayersSchema, menuItemSchema } from "../schemas";
@@ -39,50 +40,64 @@ export async function createMenuItemAction(
     return { ok: false, error: message, fieldErrors };
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { count, error: countError } = await supabase
-    .from("menu_items")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenant.id);
-
-  if (countError) {
-    return { ok: false, error: "Não foi possível verificar o limite do seu plano." };
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
   }
 
-  if ((count ?? 0) >= plan.max_items) {
+  const countRow = await db
+    .prepare("SELECT COUNT(*) as total FROM menu_items WHERE tenant_id = ?")
+    .bind(tenant.id)
+    .first<{ total: number }>();
+
+  if ((countRow?.total ?? 0) >= plan.max_items) {
     return {
       ok: false,
       error: `Limite do plano ${plan.name} atingido (${plan.max_items} itens). Remova um item ou solicite upgrade ao administrador.`,
     };
   }
 
-  const { data, error } = await supabase
-    .from("menu_items")
-    .insert({
-      tenant_id: tenant.id,
-      category_id: parsed.data.categoryId,
-      name: parsed.data.name,
-      description: parsed.data.description,
-      price_cents: parsed.data.priceCents,
-      image_url: parsed.data.imageUrl,
-      is_available: parsed.data.isAvailable,
-      is_featured: parsed.data.isFeatured,
-      has_3d: plan.has_3d_viewer ? parsed.data.has3d : false,
-      layers_3d: parsed.data.layers3d,
-      sort_order: parsed.data.sortOrder,
-    })
-    .select("id")
-    .single();
+  const id = newId();
+  const now = nowIso();
 
-  if (error || !data) {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO menu_items (
+          id, tenant_id, category_id, name, description, price_cents,
+          image_url, is_available, is_featured, has_3d, layers_3d, sort_order,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        tenant.id,
+        parsed.data.categoryId,
+        parsed.data.name,
+        parsed.data.description,
+        parsed.data.priceCents,
+        parsed.data.imageUrl,
+        boolToInt(parsed.data.isAvailable),
+        boolToInt(parsed.data.isFeatured),
+        boolToInt(plan.has_3d_viewer ? parsed.data.has3d : false),
+        JSON.stringify(parsed.data.layers3d),
+        parsed.data.sortOrder,
+        now,
+        now,
+      )
+      .run();
+  } catch (err) {
     return {
       ok: false,
-      error: error?.message ?? "Não foi possível cadastrar o item.",
+      error:
+        err instanceof Error
+          ? err.message
+          : "Não foi possível cadastrar o item.",
     };
   }
 
   revalidateMenuPaths(tenant.slug);
-  return { ok: true, data: { id: data.id }, message: "Item criado com sucesso." };
+  return { ok: true, data: { id }, message: "Item criado com sucesso." };
 }
 
 export async function updateMenuItemAction(
@@ -97,26 +112,41 @@ export async function updateMenuItemAction(
     return { ok: false, error: message, fieldErrors };
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { error } = await supabase
-    .from("menu_items")
-    .update({
-      category_id: parsed.data.categoryId,
-      name: parsed.data.name,
-      description: parsed.data.description,
-      price_cents: parsed.data.priceCents,
-      image_url: parsed.data.imageUrl,
-      is_available: parsed.data.isAvailable,
-      is_featured: parsed.data.isFeatured,
-      has_3d: plan.has_3d_viewer ? parsed.data.has3d : false,
-      layers_3d: parsed.data.layers3d,
-      sort_order: parsed.data.sortOrder,
-    })
-    .eq("id", itemId)
-    .eq("tenant_id", tenant.id);
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+  }
 
-  if (error) {
-    return { ok: false, error: `Erro ao atualizar item: ${error.message}` };
+  try {
+    await db
+      .prepare(
+        `UPDATE menu_items SET
+          category_id = ?, name = ?, description = ?, price_cents = ?,
+          image_url = ?, is_available = ?, is_featured = ?, has_3d = ?,
+          layers_3d = ?, sort_order = ?, updated_at = ?
+         WHERE id = ? AND tenant_id = ?`,
+      )
+      .bind(
+        parsed.data.categoryId,
+        parsed.data.name,
+        parsed.data.description,
+        parsed.data.priceCents,
+        parsed.data.imageUrl,
+        boolToInt(parsed.data.isAvailable),
+        boolToInt(parsed.data.isFeatured),
+        boolToInt(plan.has_3d_viewer ? parsed.data.has3d : false),
+        JSON.stringify(parsed.data.layers3d),
+        parsed.data.sortOrder,
+        nowIso(),
+        itemId,
+        tenant.id,
+      )
+      .run();
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro ao atualizar item.",
+    };
   }
 
   revalidateMenuPaths(tenant.slug);
@@ -128,39 +158,39 @@ export async function toggleMenuItemAvailabilityAction(
   isAvailable: boolean,
 ): Promise<ActionResult> {
   const { tenant } = await requireOwner();
-  const supabase = await createServerSupabaseClient();
-
-  const { error } = await supabase
-    .from("menu_items")
-    .update({ is_available: isAvailable })
-    .eq("id", itemId)
-    .eq("tenant_id", tenant.id);
-
-  if (error) {
-    return { ok: false, error: `Erro ao alterar visibilidade: ${error.message}` };
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
   }
+
+  await db
+    .prepare(
+      "UPDATE menu_items SET is_available = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+    )
+    .bind(boolToInt(isAvailable), nowIso(), itemId, tenant.id)
+    .run();
 
   revalidateMenuPaths(tenant.slug);
   return {
     ok: true,
     data: undefined,
-    message: isAvailable ? "Item visível no cardápio." : "Item ocultado do cardápio.",
+    message: isAvailable
+      ? "Item visível no cardápio."
+      : "Item ocultado do cardápio.",
   };
 }
 
 export async function deleteMenuItemAction(itemId: string): Promise<ActionResult> {
   const { tenant } = await requireOwner();
-  const supabase = await createServerSupabaseClient();
-
-  const { error } = await supabase
-    .from("menu_items")
-    .delete()
-    .eq("id", itemId)
-    .eq("tenant_id", tenant.id);
-
-  if (error) {
-    return { ok: false, error: `Erro ao excluir item: ${error.message}` };
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
   }
+
+  await db
+    .prepare("DELETE FROM menu_items WHERE id = ? AND tenant_id = ?")
+    .bind(itemId, tenant.id)
+    .run();
 
   revalidateMenuPaths(tenant.slug);
   return { ok: true, data: undefined, message: "Item excluído." };
@@ -185,19 +215,23 @@ export async function saveItemLayers3DAction(input: {
     return { ok: false, error: message, fieldErrors };
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { error } = await supabase
-    .from("menu_items")
-    .update({
-      has_3d: parsed.data.has3d && parsed.data.layers3d.length > 0,
-      layers_3d: parsed.data.layers3d,
-    })
-    .eq("id", parsed.data.itemId)
-    .eq("tenant_id", tenant.id);
-
-  if (error) {
-    return { ok: false, error: `Erro ao salvar camadas 3D: ${error.message}` };
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
   }
+
+  await db
+    .prepare(
+      "UPDATE menu_items SET has_3d = ?, layers_3d = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+    )
+    .bind(
+      boolToInt(parsed.data.has3d && parsed.data.layers3d.length > 0),
+      JSON.stringify(parsed.data.layers3d),
+      nowIso(),
+      parsed.data.itemId,
+      tenant.id,
+    )
+    .run();
 
   revalidateMenuPaths(tenant.slug);
   return { ok: true, data: undefined, message: "Camadas 3D salvas no item." };

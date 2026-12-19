@@ -2,10 +2,12 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { hasPublicSupabaseEnv } from "@/lib/env";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getReadyD1Database } from "@/lib/db";
+import { newId, nowIso, type D1UserRow } from "@/lib/db/helpers";
 import { emailSchema, formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
+import { hashPassword, verifyPassword } from "./crypto";
+import { createUserSession, destroyCurrentSession } from "./session";
 
 const loginSchema = z.object({
   email: emailSchema,
@@ -13,10 +15,29 @@ const loginSchema = z.object({
   next: z.string().optional(),
 });
 
+const firstAdminSchema = z.object({
+  fullName: z
+    .string()
+    .trim()
+    .min(2, "Informe seu nome (mínimo 2 caracteres).")
+    .max(80, "Nome muito longo."),
+  email: emailSchema,
+  password: z
+    .string()
+    .min(8, "A senha deve ter pelo menos 8 caracteres.")
+    .max(72, "Senha muito longa."),
+});
+
 export interface SignInInput {
   email: string;
   password: string;
   next?: string;
+}
+
+export interface FirstAdminInput {
+  fullName: string;
+  email: string;
+  password: string;
 }
 
 function resolveSafeRedirect(
@@ -39,10 +60,12 @@ function resolveSafeRedirect(
 export async function signInAction(
   input: SignInInput,
 ): Promise<ActionResult<never>> {
-  if (!hasPublicSupabaseEnv()) {
+  const db = await getReadyD1Database();
+  if (!db) {
     return {
       ok: false,
-      error: "Supabase não configurado em .env.local.",
+      error:
+        "Banco Cloudflare D1 (binding DB) ainda não vinculado neste Worker.",
     };
   }
 
@@ -52,36 +75,27 @@ export async function signInAction(
     return { ok: false, error: message, fieldErrors };
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: parsed.data.email,
-    password: parsed.data.password,
-  });
+  const user = await db
+    .prepare("SELECT * FROM users WHERE email = ? LIMIT 1")
+    .bind(parsed.data.email)
+    .first<D1UserRow>();
 
-  if (error || !data.user) {
+  if (!user) {
     return {
       ok: false,
       error: "E-mail ou senha incorretos. Confira seus dados e tente novamente.",
     };
   }
 
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("role, tenant_id")
-    .eq("id", data.user.id)
-    .maybeSingle();
-
-  if (profileError || !profile) {
-    await supabase.auth.signOut();
+  const valid = await verifyPassword(parsed.data.password, user.password_hash);
+  if (!valid) {
     return {
       ok: false,
-      error:
-        "Conta autenticada, mas sem perfil configurado na tabela profiles. Fale com o administrador.",
+      error: "E-mail ou senha incorretos. Confira seus dados e tente novamente.",
     };
   }
 
-  if (profile.role === "owner" && !profile.tenant_id) {
-    await supabase.auth.signOut();
+  if (user.role === "owner" && !user.tenant_id) {
     return {
       ok: false,
       error:
@@ -89,13 +103,71 @@ export async function signInAction(
     };
   }
 
-  redirect(resolveSafeRedirect(profile.role, parsed.data.next));
+  await createUserSession(db, user.id);
+  redirect(resolveSafeRedirect(user.role, parsed.data.next));
+}
+
+export async function setupFirstSuperAdminAction(
+  input: FirstAdminInput,
+): Promise<ActionResult<never>> {
+  const db = await getReadyD1Database();
+  if (!db) {
+    return {
+      ok: false,
+      error:
+        "Banco Cloudflare D1 (binding DB) ainda não vinculado neste Worker.",
+    };
+  }
+
+  const parsed = firstAdminSchema.safeParse(input);
+  if (!parsed.success) {
+    const { message, fieldErrors } = formatZodError(parsed.error);
+    return { ok: false, error: message, fieldErrors };
+  }
+
+  const existingAdmin = await db
+    .prepare("SELECT COUNT(*) as total FROM users WHERE role = 'super_admin'")
+    .first<{ total: number }>();
+
+  if ((existingAdmin?.total ?? 0) > 0) {
+    return {
+      ok: false,
+      error: "Já existe um super_admin cadastrado. Faça login normalmente.",
+    };
+  }
+
+  const userId = newId();
+  const passwordHash = await hashPassword(parsed.data.password);
+  const now = nowIso();
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO users (id, email, password_hash, full_name, role, tenant_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'super_admin', NULL, ?, ?)`,
+      )
+      .bind(
+        userId,
+        parsed.data.email,
+        passwordHash,
+        parsed.data.fullName,
+        now,
+        now,
+      )
+      .run();
+  } catch {
+    return {
+      ok: false,
+      error: "Não foi possível criar a conta administradora. Verifique o e-mail informado.",
+    };
+  }
+
+  await createUserSession(db, userId);
+  redirect("/admin");
 }
 
 export async function signOutAction(): Promise<void> {
-  if (hasPublicSupabaseEnv()) {
-    const supabase = await createServerSupabaseClient();
-    await supabase.auth.signOut();
-  }
+  const db = await getReadyD1Database();
+  await destroyCurrentSession(db);
   redirect("/entrar");
 }

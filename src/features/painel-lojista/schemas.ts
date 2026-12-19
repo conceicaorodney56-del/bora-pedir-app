@@ -7,6 +7,19 @@ const VALID_LAYER_IDS = Object.keys(BURGER_LAYERS) as [
   ...BurgerLayerId[],
 ];
 
+const imageUrlSchema = z
+  .string()
+  .trim()
+  .refine(
+    (value) =>
+      value === "" ||
+      value.startsWith("/api/uploads/") ||
+      /^https?:\/\/.+/.test(value),
+    "URL de imagem inválida.",
+  )
+  .nullable()
+  .transform((value) => (value === "" ? null : value));
+
 export const burgerLayerIdSchema = z.enum(VALID_LAYER_IDS);
 
 export const categorySchema = z.object({
@@ -29,16 +42,14 @@ export const menuItemSchema = z.object({
   description: z.string().trim().max(400, "Descrição muito longa.").default(""),
   categoryId: z.string().uuid("Categoria inválida.").nullable(),
   priceCents: centsSchema,
-  imageUrl: z
-    .string()
-    .trim()
-    .url("URL de imagem inválida.")
-    .nullable()
-    .or(z.literal("").transform(() => null)),
+  imageUrl: imageUrlSchema,
   isAvailable: z.boolean().default(true),
   isFeatured: z.boolean().default(false),
   has3d: z.boolean().default(false),
-  layers3d: z.array(burgerLayerIdSchema).max(16, "Máximo de 16 camadas.").default([]),
+  layers3d: z
+    .array(burgerLayerIdSchema)
+    .max(16, "Máximo de 16 camadas.")
+    .default([]),
   sortOrder: z.number().int().min(0).max(999).default(0),
 });
 
@@ -61,12 +72,7 @@ export const storeSettingsSchema = z
       .max(80, "Nome muito longo."),
     tagline: z.string().trim().max(180, "Slogan muito longo.").default(""),
     whatsapp: whatsappSchema,
-    logoUrl: z
-      .string()
-      .trim()
-      .url("URL do logo inválida.")
-      .nullable()
-      .or(z.literal("").transform(() => null)),
+    logoUrl: imageUrlSchema,
     primaryColor: hexColorSchema,
     accentColor: hexColorSchema,
     address: z.string().trim().max(220, "Endereço muito longo.").default(""),

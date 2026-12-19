@@ -1,9 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { hashPassword } from "@/lib/auth/crypto";
 import { requireSuperAdmin } from "@/lib/auth/guards";
-import { createAdminSupabaseClient } from "@/lib/supabase/admin";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getReadyD1Database } from "@/lib/db";
+import { newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import { sanitizeWhatsappNumber } from "@/lib/whatsapp";
 import type { ActionResult, TenantStatus } from "@/types/domain";
@@ -26,7 +27,6 @@ export interface CreateTenantWithOwnerInput {
 export async function createTenantWithOwnerAction(
   input: CreateTenantWithOwnerInput,
 ): Promise<ActionResult<{ tenantId: string; slug: string }>> {
-  // 1. Garante que o chamador é super_admin antes de tocar na chave service_role
   await requireSuperAdmin();
 
   const parsed = createTenantWithOwnerSchema.safeParse(input);
@@ -35,17 +35,25 @@ export async function createTenantWithOwnerAction(
     return { ok: false, error: message, fieldErrors };
   }
 
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+  }
+
   const data = parsed.data;
-  const admin = createAdminSupabaseClient();
 
-  // 2. Verifica se o slug já está em uso antes de criar o usuário no Auth
-  const { data: existingTenant } = await admin
-    .from("tenants")
-    .select("id")
-    .eq("slug", data.slug)
-    .maybeSingle();
+  const [existingSlug, existingEmail] = await Promise.all([
+    db
+      .prepare("SELECT id FROM tenants WHERE slug = ? LIMIT 1")
+      .bind(data.slug)
+      .first<{ id: string }>(),
+    db
+      .prepare("SELECT id FROM users WHERE email = ? LIMIT 1")
+      .bind(data.ownerEmail)
+      .first<{ id: string }>(),
+  ]);
 
-  if (existingTenant) {
+  if (existingSlug) {
     return {
       ok: false,
       error: `O slug "${data.slug}" já está em uso por outra loja.`,
@@ -53,72 +61,70 @@ export async function createTenantWithOwnerAction(
     };
   }
 
-  // 3. Cria o usuário dono via Supabase Auth Admin (service_role server-only)
-  const { data: authData, error: authError } = await admin.auth.admin.createUser({
-    email: data.ownerEmail,
-    password: data.ownerPassword,
-    email_confirm: true,
-    user_metadata: { full_name: data.ownerName },
-  });
+  if (existingEmail) {
+    return {
+      ok: false,
+      error: "Já existe uma conta cadastrada com este e-mail.",
+      fieldErrors: { ownerEmail: ["Use outro e-mail para o lojista."] },
+    };
+  }
 
-  if (authError || !authData.user) {
+  const tenantId = newId();
+  const ownerId = newId();
+  const now = nowIso();
+  const passwordHash = await hashPassword(data.ownerPassword);
+
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO tenants (
+            id, slug, name, whatsapp, plan_id, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          tenantId,
+          data.slug,
+          data.storeName,
+          sanitizeWhatsappNumber(data.whatsapp),
+          data.planId,
+          data.status,
+          now,
+          now,
+        ),
+      db
+        .prepare(
+          `INSERT INTO users (
+            id, email, password_hash, full_name, role, tenant_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'owner', ?, ?, ?)`,
+        )
+        .bind(
+          ownerId,
+          data.ownerEmail,
+          passwordHash,
+          data.ownerName,
+          tenantId,
+          now,
+          now,
+        ),
+    ]);
+  } catch (err) {
     return {
       ok: false,
       error:
-        authError?.message.includes("already")
-          ? "Já existe uma conta cadastrada com este e-mail."
-          : `Não foi possível criar o usuário dono: ${authError?.message ?? "erro desconhecido"}`,
-    };
-  }
-
-  const ownerUserId = authData.user.id;
-
-  // 4. Cria a loja (tenant)
-  const { data: tenant, error: tenantError } = await admin
-    .from("tenants")
-    .insert({
-      name: data.storeName,
-      slug: data.slug,
-      whatsapp: sanitizeWhatsappNumber(data.whatsapp),
-      plan_id: data.planId,
-      status: data.status,
-    })
-    .select("id, slug")
-    .single();
-
-  if (tenantError || !tenant) {
-    await admin.auth.admin.deleteUser(ownerUserId);
-    return {
-      ok: false,
-      error: `Não foi possível criar a loja: ${tenantError?.message ?? "erro desconhecido"}`,
-    };
-  }
-
-  // 5. Vincula o perfil como owner da nova loja (com rollback se falhar)
-  const { error: profileError } = await admin.from("profiles").upsert({
-    id: ownerUserId,
-    email: data.ownerEmail,
-    full_name: data.ownerName,
-    role: "owner",
-    tenant_id: tenant.id,
-  });
-
-  if (profileError) {
-    await admin.from("tenants").delete().eq("id", tenant.id);
-    await admin.auth.admin.deleteUser(ownerUserId);
-    return {
-      ok: false,
-      error: `Erro ao vincular perfil do lojista: ${profileError.message}`,
+        err instanceof Error
+          ? `Não foi possível criar loja e lojista: ${err.message}`
+          : "Erro ao provisionar loja e usuário dono.",
     };
   }
 
   revalidatePath("/admin");
   revalidatePath("/admin/lojas");
-  revalidatePath(`/${tenant.slug}`);
+  revalidatePath(`/${data.slug}`);
 
   return {
     ok: true,
-    data: { tenantId: tenant.id, slug: tenant.slug },
+    data: { tenantId, slug: data.slug },
     message: `Loja "${data.storeName}" e acesso de ${data.ownerEmail} criados com sucesso.`,
   };
 }
@@ -136,28 +142,27 @@ export async function updateTenantPlanStatusAction(input: {
     return { ok: false, error: message, fieldErrors };
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { data, error } = await supabase
-    .from("tenants")
-    .update({
-      plan_id: parsed.data.planId,
-      status: parsed.data.status,
-    })
-    .eq("id", parsed.data.tenantId)
-    .select("slug")
-    .single();
-
-  if (error) {
-    return {
-      ok: false,
-      error: `Não foi possível atualizar a loja: ${error.message}`,
-    };
+  const db = await getReadyD1Database();
+  if (!db) {
+    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
   }
+
+  const existing = await db
+    .prepare("SELECT slug FROM tenants WHERE id = ? LIMIT 1")
+    .bind(parsed.data.tenantId)
+    .first<{ slug: string }>();
+
+  await db
+    .prepare(
+      "UPDATE tenants SET plan_id = ?, status = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(parsed.data.planId, parsed.data.status, nowIso(), parsed.data.tenantId)
+    .run();
 
   revalidatePath("/admin");
   revalidatePath("/admin/lojas");
-  if (data?.slug) {
-    revalidatePath(`/${data.slug}`);
+  if (existing?.slug) {
+    revalidatePath(`/${existing.slug}`);
   }
 
   return { ok: true, data: undefined, message: "Plano e status atualizados." };

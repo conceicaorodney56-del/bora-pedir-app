@@ -1,25 +1,47 @@
 import "server-only";
 
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getReadyD1Database } from "@/lib/db";
+import {
+  mapPlanRow,
+  mapTenantRow,
+  type D1PlanRow,
+  type D1TenantRow,
+} from "@/lib/db/helpers";
 import type { AdminMetrics, AdminPlanRow, AdminTenantRow } from "../types";
 
 export async function getAdminMetrics(): Promise<AdminMetrics> {
-  const supabase = await createServerSupabaseClient();
+  const db = await getReadyD1Database();
+  if (!db) {
+    return {
+      totalTenants: 0,
+      activeTenants: 0,
+      trialTenants: 0,
+      pausedTenants: 0,
+      totalItems: 0,
+      totalWhatsappOrders: 0,
+      planDistribution: [],
+    };
+  }
 
-  const [tenantsRes, plansRes, itemsRes, ordersRes] = await Promise.all([
-    supabase.from("tenants").select("id, status, plan_id"),
-    supabase
-      .from("plans")
-      .select("id, name, sort_order")
-      .order("sort_order", { ascending: true }),
-    supabase.from("menu_items").select("id", { count: "exact", head: true }),
-    supabase
-      .from("whatsapp_orders")
-      .select("id", { count: "exact", head: true }),
+  const [tenantsRes, plansRes, itemsRow, ordersRow] = await Promise.all([
+    db.prepare("SELECT id, status, plan_id FROM tenants").all<{
+      id: string;
+      status: string;
+      plan_id: string;
+    }>(),
+    db
+      .prepare("SELECT id, name, sort_order FROM plans ORDER BY sort_order ASC")
+      .all<{ id: string; name: string; sort_order: number }>(),
+    db
+      .prepare("SELECT COUNT(*) as total FROM menu_items")
+      .first<{ total: number }>(),
+    db
+      .prepare("SELECT COUNT(*) as total FROM whatsapp_orders")
+      .first<{ total: number }>(),
   ]);
 
-  const tenants = tenantsRes.data ?? [];
-  const plans = plansRes.data ?? [];
+  const tenants = tenantsRes.results ?? [];
+  const plans = plansRes.results ?? [];
 
   const countByPlan = new Map<string, number>();
   for (const tenant of tenants) {
@@ -33,8 +55,8 @@ export async function getAdminMetrics(): Promise<AdminMetrics> {
     pausedTenants: tenants.filter(
       (t) => t.status === "suspended" || t.status === "inactive",
     ).length,
-    totalItems: itemsRes.count ?? 0,
-    totalWhatsappOrders: ordersRes.count ?? 0,
+    totalItems: itemsRow?.total ?? 0,
+    totalWhatsappOrders: ordersRow?.total ?? 0,
     planDistribution: plans.map((plan) => ({
       planId: plan.id,
       planName: plan.name,
@@ -44,39 +66,38 @@ export async function getAdminMetrics(): Promise<AdminMetrics> {
 }
 
 export async function getAdminTenants(): Promise<AdminTenantRow[]> {
-  const supabase = await createServerSupabaseClient();
+  const db = await getReadyD1Database();
+  if (!db) return [];
 
-  const [tenantsRes, plansRes, profilesRes, itemsRes] = await Promise.all([
-    supabase
-      .from("tenants")
-      .select("*")
-      .order("created_at", { ascending: false }),
-    supabase.from("plans").select("id, name, max_items"),
-    supabase
-      .from("profiles")
-      .select("tenant_id, email, full_name")
-      .eq("role", "owner"),
-    supabase.from("menu_items").select("tenant_id"),
+  const [tenantsRes, plansRes, ownersRes, itemCountsRes] = await Promise.all([
+    db
+      .prepare("SELECT * FROM tenants ORDER BY created_at DESC")
+      .all<D1TenantRow>(),
+    db
+      .prepare("SELECT id, name, max_items FROM plans")
+      .all<{ id: string; name: string; max_items: number }>(),
+    db
+      .prepare(
+        "SELECT tenant_id, email, full_name FROM users WHERE role = 'owner' AND tenant_id IS NOT NULL",
+      )
+      .all<{ tenant_id: string; email: string; full_name: string }>(),
+    db
+      .prepare(
+        "SELECT tenant_id, COUNT(*) as total FROM menu_items GROUP BY tenant_id",
+      )
+      .all<{ tenant_id: string; total: number }>(),
   ]);
 
-  const planMap = new Map(
-    (plansRes.data ?? []).map((plan) => [plan.id, plan]),
-  );
+  const planMap = new Map((plansRes.results ?? []).map((p) => [p.id, p]));
   const ownerMap = new Map(
-    (profilesRes.data ?? [])
-      .filter((profile) => profile.tenant_id !== null)
-      .map((profile) => [profile.tenant_id as string, profile]),
+    (ownersRes.results ?? []).map((o) => [o.tenant_id, o]),
+  );
+  const itemCountMap = new Map(
+    (itemCountsRes.results ?? []).map((c) => [c.tenant_id, c.total]),
   );
 
-  const itemCountByTenant = new Map<string, number>();
-  for (const item of itemsRes.data ?? []) {
-    itemCountByTenant.set(
-      item.tenant_id,
-      (itemCountByTenant.get(item.tenant_id) ?? 0) + 1,
-    );
-  }
-
-  return (tenantsRes.data ?? []).map((tenant) => {
+  return (tenantsRes.results ?? []).map((row) => {
+    const tenant = mapTenantRow(row);
     const plan = planMap.get(tenant.plan_id);
     const owner = ownerMap.get(tenant.id);
     return {
@@ -85,29 +106,33 @@ export async function getAdminTenants(): Promise<AdminTenantRow[]> {
       planMaxItems: plan?.max_items ?? 0,
       ownerEmail: owner?.email ?? null,
       ownerName: owner?.full_name ?? null,
-      itemCount: itemCountByTenant.get(tenant.id) ?? 0,
+      itemCount: itemCountMap.get(tenant.id) ?? 0,
     };
   });
 }
 
 export async function getAdminPlans(): Promise<AdminPlanRow[]> {
-  const supabase = await createServerSupabaseClient();
+  const db = await getReadyD1Database();
+  if (!db) return [];
 
-  const [plansRes, tenantsRes] = await Promise.all([
-    supabase
-      .from("plans")
-      .select("*")
-      .order("sort_order", { ascending: true }),
-    supabase.from("tenants").select("plan_id"),
+  const [plansRes, countsRes] = await Promise.all([
+    db
+      .prepare("SELECT * FROM plans ORDER BY sort_order ASC")
+      .all<D1PlanRow>(),
+    db
+      .prepare("SELECT plan_id, COUNT(*) as total FROM tenants GROUP BY plan_id")
+      .all<{ plan_id: string; total: number }>(),
   ]);
 
-  const countByPlan = new Map<string, number>();
-  for (const tenant of tenantsRes.data ?? []) {
-    countByPlan.set(tenant.plan_id, (countByPlan.get(tenant.plan_id) ?? 0) + 1);
-  }
+  const countMap = new Map(
+    (countsRes.results ?? []).map((c) => [c.plan_id, c.total]),
+  );
 
-  return (plansRes.data ?? []).map((plan) => ({
-    plan,
-    tenantsCount: countByPlan.get(plan.id) ?? 0,
-  }));
+  return (plansRes.results ?? []).map((row) => {
+    const plan = mapPlanRow(row);
+    return {
+      plan,
+      tenantsCount: countMap.get(plan.id) ?? 0,
+    };
+  });
 }
