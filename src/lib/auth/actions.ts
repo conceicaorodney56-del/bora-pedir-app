@@ -7,7 +7,11 @@ import { newId, nowIso, type D1UserRow } from "@/lib/db/helpers";
 import { emailSchema, formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
 import { hashPassword, verifyPassword } from "./crypto";
-import { createUserSession, destroyCurrentSession } from "./session";
+import {
+  createUserSession,
+  destroyCurrentSession,
+  setDemoSessionCookie,
+} from "./session";
 
 const loginSchema = z.object({
   email: emailSchema,
@@ -57,6 +61,21 @@ function resolveSafeRedirect(
   return defaultTarget;
 }
 
+export async function enterDemoModeAction(
+  role: "owner" | "super_admin",
+): Promise<ActionResult<never>> {
+  const db = await getReadyD1Database();
+  if (db) {
+    return {
+      ok: false,
+      error: "O modo demonstração fica desativado quando o banco D1 está ativo.",
+    };
+  }
+
+  await setDemoSessionCookie(role);
+  redirect(role === "super_admin" ? "/admin" : "/painel");
+}
+
 export async function signInAction(
   input: SignInInput,
 ): Promise<ActionResult<never>> {
@@ -64,8 +83,7 @@ export async function signInAction(
   if (!db) {
     return {
       ok: false,
-      error:
-        "Banco Cloudflare D1 (binding DB) ainda não vinculado neste Worker.",
+      error: "Use os botões de demonstração abaixo enquanto o banco não está conectado.",
     };
   }
 
@@ -114,8 +132,7 @@ export async function setupFirstSuperAdminAction(
   if (!db) {
     return {
       ok: false,
-      error:
-        "Banco Cloudflare D1 (binding DB) ainda não vinculado neste Worker.",
+      error: "Banco Cloudflare D1 ainda não vinculado.",
     };
   }
 
@@ -158,7 +175,8 @@ export async function setupFirstSuperAdminAction(
   } catch {
     return {
       ok: false,
-      error: "Não foi possível criar a conta administradora. Verifique o e-mail informado.",
+      error:
+        "Não foi possível criar a conta administradora. Verifique o e-mail informado.",
     };
   }
 

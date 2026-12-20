@@ -3,6 +3,11 @@ import "server-only";
 import { redirect } from "next/navigation";
 import { getReadyD1Database } from "@/lib/db";
 import {
+  DEMO_ADMIN_ID,
+  DEMO_OWNER_ID,
+  getDemoStore,
+} from "@/lib/db/demo-store";
+import {
   mapPlanRow,
   mapProfileRow,
   mapTenantRow,
@@ -13,7 +18,11 @@ import {
 } from "@/lib/db/helpers";
 import type { Plan, Profile, Tenant } from "@/types/domain";
 import { hashSessionToken } from "./crypto";
-import { getSessionCookie } from "./session";
+import {
+  DEMO_ADMIN_TOKEN,
+  DEMO_OWNER_TOKEN,
+  getSessionCookie,
+} from "./session";
 
 export interface AuthContext {
   userId: string;
@@ -50,7 +59,23 @@ export async function getCurrentAuthContext(): Promise<AuthContext | null> {
   if (!token) return null;
 
   const db = await getReadyD1Database();
-  if (!db) return null;
+  if (!db) {
+    // Modo demonstração ativo SOMENTE quando nenhum banco D1 está conectado
+    const store = getDemoStore();
+    if (token === DEMO_OWNER_TOKEN) {
+      const profile = store.profiles.find((p) => p.id === DEMO_OWNER_ID);
+      if (profile) {
+        return { userId: profile.id, email: profile.email, profile };
+      }
+    }
+    if (token === DEMO_ADMIN_TOKEN) {
+      const profile = store.profiles.find((p) => p.id === DEMO_ADMIN_ID);
+      if (profile) {
+        return { userId: profile.id, email: profile.email, profile };
+      }
+    }
+    return null;
+  }
 
   const tokenHash = await hashSessionToken(token);
   const now = nowIso();
@@ -105,7 +130,12 @@ export async function requireOwner(): Promise<OwnerAuthContext> {
 
   const db = await getReadyD1Database();
   if (!db) {
-    redirect("/entrar?erro=d1-nao-configurado");
+    const store = getDemoStore();
+    const tenant = store.tenants.find((t) => t.id === context.profile.tenant_id);
+    if (!tenant) redirect("/entrar?erro=loja-nao-encontrada");
+    const plan = store.plans.find((p) => p.id === tenant.plan_id);
+    if (!plan) redirect("/entrar?erro=plano-nao-encontrado");
+    return { ...context, tenant, plan };
   }
 
   const tenantRow = await db

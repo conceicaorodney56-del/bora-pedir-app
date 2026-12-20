@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore } from "@/lib/db/demo-store";
 import {
   mapPlanRow,
   mapTenantRow,
@@ -12,14 +13,24 @@ import type { AdminMetrics, AdminPlanRow, AdminTenantRow } from "../types";
 export async function getAdminMetrics(): Promise<AdminMetrics> {
   const db = await getReadyD1Database();
   if (!db) {
+    const store = getDemoStore();
     return {
-      totalTenants: 0,
-      activeTenants: 0,
-      trialTenants: 0,
-      pausedTenants: 0,
-      totalItems: 0,
-      totalWhatsappOrders: 0,
-      planDistribution: [],
+      totalTenants: store.tenants.length,
+      activeTenants: store.tenants.filter((t) => t.status === "active").length,
+      trialTenants: store.tenants.filter((t) => t.status === "trial").length,
+      pausedTenants: store.tenants.filter(
+        (t) => t.status === "suspended" || t.status === "inactive",
+      ).length,
+      totalItems: store.items.length,
+      totalWhatsappOrders: store.orders.length,
+      planDistribution: store.plans
+        .slice()
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map((plan) => ({
+          planId: plan.id,
+          planName: plan.name,
+          count: store.tenants.filter((t) => t.plan_id === plan.id).length,
+        })),
     };
   }
 
@@ -67,7 +78,23 @@ export async function getAdminMetrics(): Promise<AdminMetrics> {
 
 export async function getAdminTenants(): Promise<AdminTenantRow[]> {
   const db = await getReadyD1Database();
-  if (!db) return [];
+  if (!db) {
+    const store = getDemoStore();
+    return store.tenants.map((tenant) => {
+      const plan = store.plans.find((p) => p.id === tenant.plan_id);
+      const owner = store.profiles.find(
+        (p) => p.role === "owner" && p.tenant_id === tenant.id,
+      );
+      return {
+        tenant,
+        planName: plan?.name ?? "Plano removido",
+        planMaxItems: plan?.max_items ?? 0,
+        ownerEmail: owner?.email ?? null,
+        ownerName: owner?.full_name ?? null,
+        itemCount: store.items.filter((i) => i.tenant_id === tenant.id).length,
+      };
+    });
+  }
 
   const [tenantsRes, plansRes, ownersRes, itemCountsRes] = await Promise.all([
     db
@@ -113,7 +140,16 @@ export async function getAdminTenants(): Promise<AdminTenantRow[]> {
 
 export async function getAdminPlans(): Promise<AdminPlanRow[]> {
   const db = await getReadyD1Database();
-  if (!db) return [];
+  if (!db) {
+    const store = getDemoStore();
+    return store.plans
+      .slice()
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map((plan) => ({
+        plan,
+        tenantsCount: store.tenants.filter((t) => t.plan_id === plan.id).length,
+      }));
+  }
 
   const [plansRes, countsRes] = await Promise.all([
     db

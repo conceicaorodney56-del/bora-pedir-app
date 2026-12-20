@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import type { BurgerLayerId } from "@/features/visualizador-3d";
 import { requireOwner } from "@/lib/auth/guards";
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore } from "@/lib/db/demo-store";
 import { boolToInt, newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
@@ -41,8 +42,36 @@ export async function createMenuItemAction(
   }
 
   const db = await getReadyD1Database();
+  const id = newId();
+  const now = nowIso();
+
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const store = getDemoStore();
+    const count = store.items.filter((i) => i.tenant_id === tenant.id).length;
+    if (count >= plan.max_items) {
+      return {
+        ok: false,
+        error: `Limite do plano ${plan.name} atingido (${plan.max_items} itens).`,
+      };
+    }
+    store.items.push({
+      id,
+      tenant_id: tenant.id,
+      category_id: parsed.data.categoryId,
+      name: parsed.data.name,
+      description: parsed.data.description,
+      price_cents: parsed.data.priceCents,
+      image_url: parsed.data.imageUrl,
+      is_available: parsed.data.isAvailable,
+      is_featured: parsed.data.isFeatured,
+      has_3d: plan.has_3d_viewer ? parsed.data.has3d : false,
+      layers_3d: parsed.data.layers3d,
+      sort_order: parsed.data.sortOrder,
+      created_at: now,
+      updated_at: now,
+    });
+    revalidateMenuPaths(tenant.slug);
+    return { ok: true, data: { id }, message: "Item criado (modo demonstração)." };
   }
 
   const countRow = await db
@@ -56,9 +85,6 @@ export async function createMenuItemAction(
       error: `Limite do plano ${plan.name} atingido (${plan.max_items} itens). Remova um item ou solicite upgrade ao administrador.`,
     };
   }
-
-  const id = newId();
-  const now = nowIso();
 
   try {
     await db
@@ -114,7 +140,25 @@ export async function updateMenuItemAction(
 
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const item = getDemoStore().items.find(
+      (i) => i.id === itemId && i.tenant_id === tenant.id,
+    );
+    if (!item) return { ok: false, error: "Item não encontrado." };
+    Object.assign(item, {
+      category_id: parsed.data.categoryId,
+      name: parsed.data.name,
+      description: parsed.data.description,
+      price_cents: parsed.data.priceCents,
+      image_url: parsed.data.imageUrl,
+      is_available: parsed.data.isAvailable,
+      is_featured: parsed.data.isFeatured,
+      has_3d: plan.has_3d_viewer ? parsed.data.has3d : false,
+      layers_3d: parsed.data.layers3d,
+      sort_order: parsed.data.sortOrder,
+      updated_at: nowIso(),
+    });
+    revalidateMenuPaths(tenant.slug);
+    return { ok: true, data: undefined, message: "Item atualizado." };
   }
 
   try {
@@ -160,7 +204,19 @@ export async function toggleMenuItemAvailabilityAction(
   const { tenant } = await requireOwner();
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const item = getDemoStore().items.find(
+      (i) => i.id === itemId && i.tenant_id === tenant.id,
+    );
+    if (item) {
+      item.is_available = isAvailable;
+      item.updated_at = nowIso();
+    }
+    revalidateMenuPaths(tenant.slug);
+    return {
+      ok: true,
+      data: undefined,
+      message: isAvailable ? "Item visível no cardápio." : "Item ocultado.",
+    };
   }
 
   await db
@@ -184,7 +240,12 @@ export async function deleteMenuItemAction(itemId: string): Promise<ActionResult
   const { tenant } = await requireOwner();
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const store = getDemoStore();
+    store.items = store.items.filter(
+      (i) => !(i.id === itemId && i.tenant_id === tenant.id),
+    );
+    revalidateMenuPaths(tenant.slug);
+    return { ok: true, data: undefined, message: "Item excluído." };
   }
 
   await db
@@ -217,7 +278,16 @@ export async function saveItemLayers3DAction(input: {
 
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const item = getDemoStore().items.find(
+      (i) => i.id === parsed.data.itemId && i.tenant_id === tenant.id,
+    );
+    if (item) {
+      item.has_3d = parsed.data.has3d && parsed.data.layers3d.length > 0;
+      item.layers_3d = parsed.data.layers3d;
+      item.updated_at = nowIso();
+    }
+    revalidateMenuPaths(tenant.slug);
+    return { ok: true, data: undefined, message: "Camadas 3D salvas no item." };
   }
 
   await db

@@ -1,23 +1,25 @@
 import "server-only";
 
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore } from "@/lib/db/demo-store";
 import { mapPlanRow, type D1PlanRow } from "@/lib/db/helpers";
 import type { Plan } from "@/types/domain";
 
 export type PlansQueryResult =
   | { status: "ok"; plans: Plan[] }
-  | { status: "unconfigured"; plans: []; message: string }
+  | { status: "demo"; plans: Plan[] }
   | { status: "error"; plans: []; message: string };
 
 export async function getActivePlans(): Promise<PlansQueryResult> {
   try {
     const db = await getReadyD1Database();
     if (!db) {
+      const store = getDemoStore();
       return {
-        status: "unconfigured",
-        plans: [],
-        message:
-          "Vincule um banco Cloudflare D1 com o nome de variável DB nas configurações do Worker (Settings → Bindings → Add → D1 Database). As tabelas e os planos são criados automaticamente.",
+        status: "demo",
+        plans: store.plans
+          .filter((plan) => plan.is_active)
+          .sort((a, b) => a.sort_order - b.sort_order),
       };
     }
 

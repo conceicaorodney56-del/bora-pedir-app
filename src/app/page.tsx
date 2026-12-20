@@ -163,48 +163,26 @@ export default async function HomePage() {
                 tone={
                   plansResult.status === "ok"
                     ? "success"
-                    : plansResult.status === "unconfigured"
-                      ? "warning"
+                    : plansResult.status === "demo"
+                      ? "accent"
                       : "danger"
                 }
               >
                 <Database className="h-3.5 w-3.5" aria-hidden="true" />
                 {plansResult.status === "ok"
                   ? `${plansResult.plans.length} plano(s) no D1`
-                  : plansResult.status === "unconfigured"
-                    ? "Aguardando binding D1"
+                  : plansResult.status === "demo"
+                    ? "Modo demonstração (sem banco)"
                     : "Erro de conexão"}
               </Badge>
             </div>
 
             <div className="mt-10">
-              {plansResult.status !== "ok" ? (
+              {plansResult.status === "error" ? (
                 <EmptyState
                   icon={<AlertTriangle className="h-6 w-6" aria-hidden="true" />}
-                  title={
-                    plansResult.status === "unconfigured"
-                      ? "Vincule o banco Cloudflare D1"
-                      : "Não foi possível carregar os planos"
-                  }
+                  title="Não foi possível carregar os planos"
                   description={plansResult.message}
-                  action={
-                    <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-left text-xs text-[var(--text-secondary)]">
-                      <p className="font-semibold text-[var(--text-primary)]">
-                        Passos rápidos no painel da Cloudflare:
-                      </p>
-                      <ol className="mt-1.5 list-decimal space-y-1 pl-4">
-                        <li>
-                          Em <strong>Storage &amp; Databases → D1</strong>, crie um banco (ex.: <code>bora-pedir-db</code>).
-                        </li>
-                        <li>
-                          No seu Worker, abra <strong>Settings → Bindings → Add → D1 Database</strong> com nome de variável <code>DB</code>.
-                        </li>
-                        <li>
-                          (Opcional para fotos) Vincule um bucket R2 com nome de variável <code>UPLOADS</code>.
-                        </li>
-                      </ol>
-                    </div>
-                  }
                 />
               ) : plansResult.plans.length === 0 ? (
                 <EmptyState

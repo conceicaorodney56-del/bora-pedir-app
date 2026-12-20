@@ -2,6 +2,7 @@ import "server-only";
 
 import { normalizeBurgerLayers } from "@/features/visualizador-3d";
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore } from "@/lib/db/demo-store";
 import {
   mapCategoryRow,
   mapMenuItemRow,
@@ -22,10 +23,34 @@ export async function getPublicMenuBySlug(rawSlug: string): Promise<PublicMenuRe
   try {
     const db = await getReadyD1Database();
     if (!db) {
+      const store = getDemoStore();
+      const tenant = store.tenants.find(
+        (t) =>
+          t.slug === slug && (t.status === "active" || t.status === "trial"),
+      );
+      if (!tenant) return { status: "not_found" };
+
+      const plan = store.plans.find((p) => p.id === tenant.plan_id);
+      const categories = store.categories
+        .filter((c) => c.tenant_id === tenant.id && c.is_active)
+        .sort((a, b) => a.sort_order - b.sort_order);
+      const items: PublicMenuItem[] = store.items
+        .filter((i) => i.tenant_id === tenant.id && i.is_available)
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map((item) => ({
+          ...item,
+          layers_3d: normalizeBurgerLayers(item.layers_3d),
+        }));
+
       return {
-        status: "unconfigured",
-        message:
-          "Vincule um banco Cloudflare D1 com o nome de variável DB nas configurações do Worker (Settings → Bindings → Add → D1 Database) para carregar o cardápio.",
+        status: "ok",
+        data: {
+          tenant,
+          openingHours: tenant.opening_hours,
+          has3DViewer: plan?.has_3d_viewer ?? true,
+          categories,
+          items,
+        },
       };
     }
 

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { hashPassword } from "@/lib/auth/crypto";
 import { requireSuperAdmin } from "@/lib/auth/guards";
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore, updateDemoTenantSettings } from "@/lib/db/demo-store";
 import { newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import { sanitizeWhatsappNumber } from "@/lib/whatsapp";
@@ -36,11 +37,59 @@ export async function createTenantWithOwnerAction(
   }
 
   const db = await getReadyD1Database();
-  if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
-  }
-
   const data = parsed.data;
+  const tenantId = newId();
+  const ownerId = newId();
+  const now = nowIso();
+
+  if (!db) {
+    const store = getDemoStore();
+    if (store.tenants.some((t) => t.slug === data.slug)) {
+      return {
+        ok: false,
+        error: `O slug "${data.slug}" já está em uso.`,
+        fieldErrors: { slug: ["Escolha outro slug disponível."] },
+      };
+    }
+    store.tenants.unshift({
+      id: tenantId,
+      slug: data.slug,
+      name: data.storeName,
+      tagline: "",
+      whatsapp: sanitizeWhatsappNumber(data.whatsapp),
+      logo_url: null,
+      primary_color: "#E85D2A",
+      accent_color: "#F5A623",
+      opening_hours: {},
+      delivery_enabled: true,
+      pickup_enabled: true,
+      delivery_fee_cents: 0,
+      min_order_cents: 0,
+      estimated_time_min: 35,
+      address: "",
+      plan_id: data.planId,
+      status: data.status,
+      created_at: now,
+      updated_at: now,
+    });
+    store.profiles.push({
+      id: ownerId,
+      email: data.ownerEmail,
+      full_name: data.ownerName,
+      role: "owner",
+      tenant_id: tenantId,
+      created_at: now,
+      updated_at: now,
+    });
+    revalidatePath("/admin");
+    revalidatePath("/admin/lojas");
+    revalidatePath(`/${data.slug}`);
+    return {
+      ok: true,
+      data: { tenantId, slug: data.slug },
+      message: `Loja "${data.storeName}" criada (modo demonstração).`,
+    };
+  }
 
   const [existingSlug, existingEmail] = await Promise.all([
     db
@@ -69,9 +118,6 @@ export async function createTenantWithOwnerAction(
     };
   }
 
-  const tenantId = newId();
-  const ownerId = newId();
-  const now = nowIso();
   const passwordHash = await hashPassword(data.ownerPassword);
 
   try {
@@ -144,7 +190,14 @@ export async function updateTenantPlanStatusAction(input: {
 
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const updated = updateDemoTenantSettings(parsed.data.tenantId, {
+      plan_id: parsed.data.planId,
+      status: parsed.data.status,
+    });
+    revalidatePath("/admin");
+    revalidatePath("/admin/lojas");
+    if (updated?.slug) revalidatePath(`/${updated.slug}`);
+    return { ok: true, data: undefined, message: "Plano e status atualizados." };
   }
 
   const existing = await db

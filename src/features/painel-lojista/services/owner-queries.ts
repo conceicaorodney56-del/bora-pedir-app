@@ -2,6 +2,7 @@ import "server-only";
 
 import { normalizeBurgerLayers } from "@/features/visualizador-3d";
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore } from "@/lib/db/demo-store";
 import {
   mapCategoryRow,
   mapMenuItemRow,
@@ -19,7 +20,9 @@ export function parseStoreOpeningHours(raw: unknown): OpeningHoursMap {
 
 export async function getOwnerItemCount(tenantId: string): Promise<number> {
   const db = await getReadyD1Database();
-  if (!db) return 0;
+  if (!db) {
+    return getDemoStore().items.filter((i) => i.tenant_id === tenantId).length;
+  }
 
   const row = await db
     .prepare("SELECT COUNT(*) as total FROM menu_items WHERE tenant_id = ?")
@@ -34,12 +37,16 @@ export async function getOwnerOverviewStats(
 ): Promise<OwnerOverviewStats> {
   const db = await getReadyD1Database();
   if (!db) {
+    const store = getDemoStore();
+    const tenantItems = store.items.filter((i) => i.tenant_id === tenantId);
     return {
-      totalItems: 0,
-      availableItems: 0,
-      itemsWith3D: 0,
-      totalCategories: 0,
-      whatsappOrdersCount: 0,
+      totalItems: tenantItems.length,
+      availableItems: tenantItems.filter((i) => i.is_available).length,
+      itemsWith3D: tenantItems.filter((i) => i.has_3d).length,
+      totalCategories: store.categories.filter((c) => c.tenant_id === tenantId)
+        .length,
+      whatsappOrdersCount: store.orders.filter((o) => o.tenant_id === tenantId)
+        .length,
     };
   }
 
@@ -74,7 +81,11 @@ export async function getOwnerCategories(
   tenantId: string,
 ): Promise<OwnerCategory[]> {
   const db = await getReadyD1Database();
-  if (!db) return [];
+  if (!db) {
+    return getDemoStore()
+      .categories.filter((c) => c.tenant_id === tenantId)
+      .sort((a, b) => a.sort_order - b.sort_order);
+  }
 
   const { results } = await db
     .prepare(
@@ -88,7 +99,15 @@ export async function getOwnerCategories(
 
 export async function getOwnerItems(tenantId: string): Promise<OwnerMenuItem[]> {
   const db = await getReadyD1Database();
-  if (!db) return [];
+  if (!db) {
+    return getDemoStore()
+      .items.filter((i) => i.tenant_id === tenantId)
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map((item) => ({
+        ...item,
+        layers_3d: normalizeBurgerLayers(item.layers_3d),
+      }));
+  }
 
   const { results } = await db
     .prepare(

@@ -1,6 +1,7 @@
 "use server";
 
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore } from "@/lib/db/demo-store";
 import { newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
@@ -24,8 +25,19 @@ export async function recordWhatsappOrderAction(
 
   try {
     const db = await getReadyD1Database();
+    const id = newId();
+    const createdAt = nowIso();
+
     if (!db) {
-      return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+      getDemoStore().orders.push({
+        id,
+        tenant_id: parsed.data.tenantId,
+        total_cents: parsed.data.totalCents,
+        items_count: parsed.data.itemsCount,
+        delivery_type: parsed.data.deliveryType,
+        created_at: createdAt,
+      });
+      return { ok: true, data: { id } };
     }
 
     const activeTenant = await db
@@ -39,7 +51,6 @@ export async function recordWhatsappOrderAction(
       return { ok: false, error: "Loja inativa ou não encontrada." };
     }
 
-    const id = newId();
     await db
       .prepare(
         `INSERT INTO whatsapp_orders (id, tenant_id, total_cents, items_count, delivery_type, created_at)
@@ -51,7 +62,7 @@ export async function recordWhatsappOrderAction(
         parsed.data.totalCents,
         parsed.data.itemsCount,
         parsed.data.deliveryType,
-        nowIso(),
+        createdAt,
       )
       .run();
 

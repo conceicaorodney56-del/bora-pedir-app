@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSuperAdmin } from "@/lib/auth/guards";
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore } from "@/lib/db/demo-store";
 import { boolToInt, newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
@@ -38,12 +39,33 @@ export async function createPlanAction(
   }
 
   const db = await getReadyD1Database();
-  if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
-  }
-
   const id = newId();
   const now = nowIso();
+
+  if (!db) {
+    const store = getDemoStore();
+    if (store.plans.some((p) => p.slug === parsed.data.slug)) {
+      return {
+        ok: false,
+        error: `Já existe um plano com o slug "${parsed.data.slug}".`,
+      };
+    }
+    store.plans.push({
+      id,
+      slug: parsed.data.slug,
+      name: parsed.data.name,
+      description: parsed.data.description,
+      price_cents: parsed.data.priceCents,
+      max_items: parsed.data.maxItems,
+      has_3d_viewer: parsed.data.has3dViewer,
+      is_active: parsed.data.isActive,
+      sort_order: parsed.data.sortOrder,
+      created_at: now,
+      updated_at: now,
+    });
+    revalidatePlanPaths();
+    return { ok: true, data: { id }, message: "Plano criado (modo demonstração)." };
+  }
 
   try {
     await db
@@ -95,7 +117,22 @@ export async function updatePlanAction(
 
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const plan = getDemoStore().plans.find((p) => p.id === planId);
+    if (plan) {
+      Object.assign(plan, {
+        name: parsed.data.name,
+        slug: parsed.data.slug,
+        description: parsed.data.description,
+        price_cents: parsed.data.priceCents,
+        max_items: parsed.data.maxItems,
+        has_3d_viewer: parsed.data.has3dViewer,
+        is_active: parsed.data.isActive,
+        sort_order: parsed.data.sortOrder,
+        updated_at: nowIso(),
+      });
+    }
+    revalidatePlanPaths();
+    return { ok: true, data: undefined, message: "Plano atualizado." };
   }
 
   try {
@@ -124,7 +161,9 @@ export async function updatePlanAction(
     return {
       ok: false,
       error:
-        err instanceof Error ? `Erro ao atualizar plano: ${err.message}` : "Erro ao atualizar plano.",
+        err instanceof Error
+          ? `Erro ao atualizar plano: ${err.message}`
+          : "Erro ao atualizar plano.",
     };
   }
 

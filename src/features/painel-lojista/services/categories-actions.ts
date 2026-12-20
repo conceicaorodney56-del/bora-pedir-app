@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireOwner } from "@/lib/auth/guards";
 import { getReadyD1Database } from "@/lib/db";
+import { getDemoStore } from "@/lib/db/demo-store";
 import { boolToInt, newId, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import type { ActionResult } from "@/types/domain";
@@ -34,12 +35,23 @@ export async function createCategoryAction(
   }
 
   const db = await getReadyD1Database();
-  if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
-  }
-
   const id = newId();
   const now = nowIso();
+
+  if (!db) {
+    getDemoStore().categories.push({
+      id,
+      tenant_id: tenant.id,
+      name: parsed.data.name,
+      description: parsed.data.description,
+      sort_order: parsed.data.sortOrder,
+      is_active: parsed.data.isActive,
+      created_at: now,
+      updated_at: now,
+    });
+    revalidateCategoryPaths(tenant.slug);
+    return { ok: true, data: { id }, message: "Categoria criada." };
+  }
 
   await db
     .prepare(
@@ -76,7 +88,20 @@ export async function updateCategoryAction(
 
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const category = getDemoStore().categories.find(
+      (c) => c.id === categoryId && c.tenant_id === tenant.id,
+    );
+    if (category) {
+      Object.assign(category, {
+        name: parsed.data.name,
+        description: parsed.data.description,
+        sort_order: parsed.data.sortOrder,
+        is_active: parsed.data.isActive,
+        updated_at: nowIso(),
+      });
+    }
+    revalidateCategoryPaths(tenant.slug);
+    return { ok: true, data: undefined, message: "Categoria atualizada." };
   }
 
   await db
@@ -106,7 +131,12 @@ export async function deleteCategoryAction(
   const { tenant } = await requireOwner();
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    const store = getDemoStore();
+    store.categories = store.categories.filter(
+      (c) => !(c.id === categoryId && c.tenant_id === tenant.id),
+    );
+    revalidateCategoryPaths(tenant.slug);
+    return { ok: true, data: undefined, message: "Categoria excluída." };
   }
 
   await db

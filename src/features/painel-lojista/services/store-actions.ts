@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireOwner } from "@/lib/auth/guards";
 import { getReadyD1Database } from "@/lib/db";
+import { updateDemoTenantSettings } from "@/lib/db/demo-store";
 import { boolToInt, nowIso } from "@/lib/db/helpers";
 import { formatZodError } from "@/lib/validation";
 import { sanitizeWhatsappNumber } from "@/lib/whatsapp";
@@ -38,7 +39,30 @@ export async function updateStoreSettingsAction(
 
   const db = await getReadyD1Database();
   if (!db) {
-    return { ok: false, error: "Banco Cloudflare D1 não vinculado." };
+    updateDemoTenantSettings(tenant.id, {
+      name: parsed.data.name,
+      tagline: parsed.data.tagline,
+      whatsapp: sanitizeWhatsappNumber(parsed.data.whatsapp),
+      logo_url: parsed.data.logoUrl,
+      primary_color: parsed.data.primaryColor,
+      accent_color: parsed.data.accentColor,
+      address: parsed.data.address,
+      delivery_enabled: parsed.data.deliveryEnabled,
+      pickup_enabled: parsed.data.pickupEnabled,
+      delivery_fee_cents: parsed.data.deliveryFeeCents,
+      min_order_cents: parsed.data.minOrderCents,
+      estimated_time_min: parsed.data.estimatedTimeMin,
+      opening_hours: parsed.data.openingHours,
+    });
+    revalidatePath("/painel");
+    revalidatePath("/painel/loja");
+    revalidatePath("/painel/compartilhar");
+    revalidatePath(`/${tenant.slug}`);
+    return {
+      ok: true,
+      data: undefined,
+      message: "Configurações salvas (modo demonstração).",
+    };
   }
 
   await db

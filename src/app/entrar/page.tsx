@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Database, Flame, Lock, ShieldCheck } from "lucide-react";
+import { Flame, Lock, ShieldCheck, Sparkles } from "lucide-react";
+import { DemoLoginButtons } from "@/components/auth/DemoLoginButtons";
 import { FirstAdminSetupForm } from "@/components/auth/FirstAdminSetupForm";
 import { LoginForm } from "@/components/auth/LoginForm";
 import {
@@ -17,7 +18,7 @@ export const dynamic = "force-dynamic";
 
 const ERROR_MESSAGES: Record<string, string> = {
   "d1-nao-configurado":
-    "Vincule um banco Cloudflare D1 com o nome de variável DB nas configurações do Worker.",
+    "O banco D1 ainda não está conectado — use o modo demonstração abaixo para explorar.",
   "sem-loja":
     "Sua conta ainda não está vinculada a nenhuma hamburgueria. Fale com o administrador.",
   "loja-nao-encontrada":
@@ -60,28 +61,36 @@ export default async function EntrarPage({ searchParams }: EntrarPageProps) {
         {!dbConfigured ? (
           <>
             <CardHeader>
-              <Badge tone="warning" className="w-fit">
-                <Database className="h-3 w-3" aria-hidden="true" />
-                Falta vincular D1
+              <Badge tone="accent" className="w-fit">
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                Modo demonstração (sem banco)
               </Badge>
               <CardTitle className="mt-1 text-2xl">
-                Vincule o banco Cloudflare D1
+                Explore o Bora Pedir agora
               </CardTitle>
               <CardDescription>
-                No painel da Cloudflare, abra seu Worker →{" "}
-                <strong>Settings → Bindings → Add → D1 Database</strong> e crie
-                o vínculo com o nome exato <code>DB</code>. As tabelas e a loja{" "}
-                <code>brasa-blend</code> são criadas automaticamente no primeiro
-                acesso.
+                Sem banco conectado ainda, você pode testar os painéis com um
+                clique. Quando vincular o Cloudflare D1 (<code>DB</code>), o
+                login real é ativado automaticamente.
               </CardDescription>
             </CardHeader>
-            <CardContent>
-              <Link
-                href="/"
-                className="inline-flex h-11 w-full items-center justify-center rounded-[var(--radius-md)] border border-[var(--border-default)] text-sm font-semibold text-[var(--text-primary)]"
-              >
-                Voltar para a página inicial
-              </Link>
+            <CardContent className="space-y-4">
+              <DemoLoginButtons />
+
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4 text-xs">
+                <Link
+                  href="/brasa-blend"
+                  className="font-semibold text-[var(--brand-accent)] hover:underline"
+                >
+                  Ver cardápio 3D (Brasa Blend)
+                </Link>
+                <Link
+                  href="/"
+                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  Página inicial
+                </Link>
+              </div>
             </CardContent>
           </>
         ) : !hasSuperAdmin ? (
